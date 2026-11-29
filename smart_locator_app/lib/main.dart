@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,18 @@ const String gattBuzzerCharUuid = "19b10001-e8f2-537e-4f6c-d104768a1214";
 const String gattBatteryServiceUuid = "0000180f-0000-1000-8000-00805f9b34fb";
 const String gattBatteryCharUuid = "00002a19-0000-1000-8000-00805f9b34fb";
 const String gattCustomBatteryCharUuid = "19b10002-e8f2-537e-4f6c-d104768a1214";
+
+/// Domyślny, zahardkodowany próg wyzwalania alarmu (0x01) dla pracownika.
+const double defaultRssiTriggerThreshold = -60.0;
+
+const Color _bgCanvas = Color(0xFFF3F5F8);
+const Color _inkPrimary = Color(0xFF0F172A);
+const Color _inkMuted = Color(0xFF64748B);
+const Color _borderSoft = Color(0xFFE2E8F0);
+const Color _clientPickupColor = Color(0xFFD97706);
+const Color _clientDropoffColor = Color(0xFF1E293B);
+const Color _courierDropoffColor = Color(0xFF0F766E);
+const Color _courierPickupColor = Color(0xFF475569);
 
 /// Normalizuje adres MAC w dowolnym formacie (AABBCCDDEEFF, aa:bb:..., aa-bb-..., JSON)
 /// do kanonicznego formatu AA:BB:CC:DD:EE:FF. Zwraca null, jeśli format jest błędny.
@@ -64,12 +77,12 @@ class SmartLocatorApp extends StatelessWidget {
       title: 'PUDO Lokalizator',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF1F2937),
-        scaffoldBackgroundColor: const Color(0xFFF8FAFC),
+        colorSchemeSeed: _clientDropoffColor,
+        scaffoldBackgroundColor: _bgCanvas,
         useMaterial3: true,
         appBarTheme: const AppBarTheme(
           backgroundColor: Colors.white,
-          foregroundColor: Color(0xFF111827),
+          foregroundColor: _inkPrimary,
           elevation: 0,
           scrolledUnderElevation: 0,
         ),
@@ -93,7 +106,22 @@ class QrScannerPage extends StatefulWidget {
 }
 
 class _QrScannerPageState extends State<QrScannerPage> {
+  final MobileScannerController _scannerController = MobileScannerController();
   bool _scanned = false;
+  bool _torchOn = false;
+
+  @override
+  void dispose() {
+    _scannerController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggleTorch() async {
+    try {
+      await _scannerController.toggleTorch();
+      if (mounted) setState(() => _torchOn = !_torchOn);
+    } catch (_) {}
+  }
 
   Future<void> _openManualDialog() async {
     _scanned = true;
@@ -101,13 +129,14 @@ class _QrScannerPageState extends State<QrScannerPage> {
     final manual = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: const Text("Wpisz kod ręcznie"),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             hintText: "Numer przesyłki lub kod QR",
-            border: OutlineInputBorder(),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
         ),
         actions: [
@@ -130,9 +159,17 @@ class _QrScannerPageState extends State<QrScannerPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.black,
       appBar: AppBar(
-        title: Text(widget.title),
+        backgroundColor: _inkPrimary,
+        foregroundColor: Colors.white,
+        title: Text(widget.title, style: const TextStyle(fontSize: 17)),
         actions: [
+          IconButton(
+            icon: Icon(_torchOn ? Icons.flash_on : Icons.flash_off),
+            tooltip: "Latarka",
+            onPressed: _toggleTorch,
+          ),
           if (widget.allowManualInput)
             IconButton(
               icon: const Icon(Icons.keyboard),
@@ -141,18 +178,51 @@ class _QrScannerPageState extends State<QrScannerPage> {
             ),
         ],
       ),
-      body: MobileScanner(
-        onDetect: (BarcodeCapture capture) {
-          if (_scanned) return;
-          for (final barcode in capture.barcodes) {
-            final value = barcode.rawValue;
-            if (value != null && value.trim().isNotEmpty) {
-              _scanned = true;
-              Navigator.of(context).pop(value.trim());
-              break;
-            }
-          }
-        },
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          MobileScanner(
+            controller: _scannerController,
+            onDetect: (BarcodeCapture capture) {
+              if (_scanned) return;
+              for (final barcode in capture.barcodes) {
+                final value = barcode.rawValue;
+                if (value != null && value.trim().isNotEmpty) {
+                  _scanned = true;
+                  Navigator.of(context).pop(value.trim());
+                  break;
+                }
+              }
+            },
+          ),
+          Center(
+            child: Container(
+              width: 250,
+              height: 250,
+              decoration: BoxDecoration(
+                border: Border.all(color: _clientPickupColor, width: 3),
+                borderRadius: BorderRadius.circular(22),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 42,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Text(
+                "Nakieruj ramkę na kod QR z etykiety lub telefonu",
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white, fontSize: 14),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -168,6 +238,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   List<dynamic> _packages = [];
   bool _loading = false;
+  bool _showDelivered = false;
 
   @override
   void initState() {
@@ -205,7 +276,8 @@ class _HomeScreenState extends State<HomeScreen> {
       SnackBar(
         content: Text(msg),
         behavior: SnackBarBehavior.floating,
-        backgroundColor: isError ? Colors.red.shade700 : Colors.green.shade700,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        backgroundColor: isError ? const Color(0xFFB91C1C) : const Color(0xFF15803D),
         duration: const Duration(seconds: 4),
       ),
     );
@@ -222,72 +294,115 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _showAcceptDialog({required bool isOutbound}) async {
     final codeCtrl = TextEditingController();
     final macCtrl = TextEditingController();
+    final accent = isOutbound ? _clientDropoffColor : _courierDropoffColor;
 
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(
-          isOutbound ? "Przyjmij NADANIE od klienta" : "Przyjmij paczkę OD KURIERA",
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
           children: [
-            TextField(
-              controller: codeCtrl,
-              decoration: InputDecoration(
-                labelText: "Kod paczki / ID InPost",
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.qr_code_scanner),
-                  tooltip: "Skanuj etykietę paczki",
-                  onPressed: () async {
-                    final scanned = await _scanCode(
-                      "Skanuj etykietę InPost",
-                      allowManualInput: false,
-                    );
-                    if (scanned != null) codeCtrl.text = scanned;
-                  },
-                ),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                isOutbound ? Icons.archive_outlined : Icons.move_to_inbox,
+                color: accent,
+                size: 22,
               ),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: macCtrl,
-              textCapitalization: TextCapitalization.characters,
-              decoration: InputDecoration(
-                labelText: "Adres MAC lokalizatora XIAO",
-                hintText: "AABBCCDDEEFF lub AA:BB:CC:DD:EE:FF",
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.qr_code_scanner),
-                  tooltip: "Skanuj QR lokalizatora",
-                  onPressed: () async {
-                    final scanned = await _scanCode(
-                      "Skanuj QR lokalizatora (MAC)",
-                      allowManualInput: false,
-                    );
-                    if (scanned != null) {
-                      final normalized = normalizeMacAddress(scanned);
-                      if (normalized != null) {
-                        macCtrl.text = normalized;
-                      } else {
-                        macCtrl.text = scanned;
-                        _showSnack(
-                          "Zeskanowany QR nie zawiera poprawnego 12-znakowego MAC",
-                          isError: true,
-                        );
-                      }
-                    }
-                  },
-                ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                isOutbound ? "Przyjmij NADANIE od klienta" : "Przyjmij paczkę OD KURIERA",
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
               ),
             ),
           ],
         ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                "1. Etykieta przesyłki",
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _inkMuted),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: codeCtrl,
+                decoration: InputDecoration(
+                  labelText: "Kod paczki / ID InPost",
+                  filled: true,
+                  fillColor: _bgCanvas,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.qr_code_scanner),
+                    tooltip: "Skanuj etykietę paczki",
+                    onPressed: () async {
+                      final scanned = await _scanCode(
+                        "Skanuj etykietę InPost",
+                        allowManualInput: false,
+                      );
+                      if (scanned != null) codeCtrl.text = scanned;
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                "2. Lokalizator przypinany do paczki",
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _inkMuted),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: macCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  labelText: "Adres MAC lokalizatora XIAO",
+                  hintText: "AABBCCDDEEFF lub AA:BB:CC:DD:EE:FF",
+                  filled: true,
+                  fillColor: _bgCanvas,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.qr_code_scanner),
+                    tooltip: "Skanuj QR lokalizatora",
+                    onPressed: () async {
+                      final scanned = await _scanCode(
+                        "Skanuj QR lokalizatora (MAC)",
+                        allowManualInput: false,
+                      );
+                      if (scanned != null) {
+                        final normalized = normalizeMacAddress(scanned);
+                        if (normalized != null) {
+                          macCtrl.text = normalized;
+                        } else {
+                          macCtrl.text = scanned;
+                          _showSnack(
+                            "Zeskanowany QR nie zawiera poprawnego 12-znakowego MAC",
+                            isError: true,
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("Anuluj")),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: accent,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
             onPressed: () async {
               final code = codeCtrl.text.trim();
               final normalizedMac = normalizeMacAddress(macCtrl.text);
@@ -433,7 +548,7 @@ class _HomeScreenState extends State<HomeScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (_) => BleRadarSheet(
         pkg: pkg,
@@ -444,27 +559,117 @@ class _HomeScreenState extends State<HomeScreen> {
     ).then((_) => _fetchPackages());
   }
 
-  Widget _buildActionButton({
+  Future<void> _locateAndOpen(Map<String, dynamic> pkg) async {
+    final mac = pkg["mac_address"]?.toString();
+    if (mac == null || mac.isEmpty) return;
+    try {
+      await http.post(Uri.parse("$apiBaseUrl/api/locate/$mac"));
+    } catch (_) {}
+    if (mounted) _openRadarSheet(pkg);
+  }
+
+  Widget _buildActionCard({
     required IconData icon,
     required String label,
     required Color color,
     required VoidCallback onPressed,
   }) {
     return Expanded(
-      child: FilledButton.icon(
-        style: FilledButton.styleFrom(
-          backgroundColor: color,
-          foregroundColor: Colors.white,
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Material(
+        color: color,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(14),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, color: Colors.white, size: 20),
+                ),
+                const SizedBox(width: 9),
+                Flexible(
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.left,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      height: 1.2,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        icon: Icon(icon, size: 20),
-        label: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+
+  Widget _buildFilterChip({
+    required String label,
+    required int count,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: selected ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            boxShadow: selected
+                ? [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.06),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? _inkPrimary : _inkMuted,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                decoration: BoxDecoration(
+                  color: selected ? _clientDropoffColor : _borderSoft,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  "$count",
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? Colors.white : _inkMuted,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-        onPressed: onPressed,
       ),
     );
   }
@@ -478,163 +683,284 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Color _batteryColor(int? level) {
-    if (level == null) return Colors.grey;
-    if (level >= 50) return Colors.green.shade700;
-    if (level >= 20) return Colors.orange.shade700;
-    return Colors.red.shade700;
+    if (level == null) return _inkMuted;
+    if (level >= 50) return const Color(0xFF15803D);
+    if (level >= 20) return const Color(0xFFD97706);
+    return const Color(0xFFDC2626);
   }
 
   @override
   Widget build(BuildContext context) {
+    final activePackages = _packages.where((p) => p["status"] != "DELIVERED").toList();
+    final deliveredPackages = _packages.where((p) => p["status"] == "DELIVERED").toList();
+    final visiblePackages = _showDelivered ? deliveredPackages : activePackages;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          "PUDO Lokalizator",
-          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: _clientPickupColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.inventory_2_rounded, color: _clientPickupColor, size: 20),
+            ),
+            const SizedBox(width: 10),
+            const Text(
+              "PUDO Lokalizator",
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+            ),
+          ],
         ),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _fetchPackages),
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: "Odśwież listę",
+            onPressed: _fetchPackages,
+          ),
         ],
       ),
       body: Column(
         children: [
           Container(
             color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const Padding(
+                  padding: EdgeInsets.only(left: 2, bottom: 6),
+                  child: Text(
+                    "KLIENT PRZY LADZIE",
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: _inkMuted,
+                    ),
+                  ),
+                ),
                 Row(
                   children: [
-                    _buildActionButton(
-                      icon: Icons.archive_outlined,
-                      label: "Nadanie\n(od klienta)",
-                      color: const Color(0xFF334155),
-                      onPressed: () => _showAcceptDialog(isOutbound: true),
+                    _buildActionCard(
+                      icon: Icons.qr_code_scanner,
+                      label: "Wydaj klientowi\n(QR)",
+                      color: _clientPickupColor,
+                      onPressed: _clientPickupFlow,
                     ),
                     const SizedBox(width: 8),
-                    _buildActionButton(
-                      icon: Icons.local_shipping_outlined,
-                      label: "Wydaj kurierowi\n(QR)",
-                      color: const Color(0xFF475569),
-                      onPressed: _courierPickupFlow,
+                    _buildActionCard(
+                      icon: Icons.archive_outlined,
+                      label: "Nadanie\n(od klienta)",
+                      color: _clientDropoffColor,
+                      onPressed: () => _showAcceptDialog(isOutbound: true),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
+                const Padding(
+                  padding: EdgeInsets.only(left: 2, bottom: 6),
+                  child: Text(
+                    "OBSŁUGA KURIERA",
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.8,
+                      color: _inkMuted,
+                    ),
+                  ),
+                ),
                 Row(
                   children: [
-                    _buildActionButton(
+                    _buildActionCard(
                       icon: Icons.move_to_inbox,
                       label: "Przyjmij\nod kuriera",
-                      color: const Color(0xFF0F766E),
+                      color: _courierDropoffColor,
                       onPressed: () => _showAcceptDialog(isOutbound: false),
                     ),
                     const SizedBox(width: 8),
-                    _buildActionButton(
-                      icon: Icons.qr_code_scanner,
-                      label: "Wydaj klientowi\n(QR)",
-                      color: const Color(0xFFD97706),
-                      onPressed: _clientPickupFlow,
+                    _buildActionCard(
+                      icon: Icons.local_shipping_outlined,
+                      label: "Wydaj kurierowi\n(QR)",
+                      color: _courierPickupColor,
+                      onPressed: _courierPickupFlow,
                     ),
                   ],
                 ),
               ],
             ),
           ),
-          const Divider(height: 1, color: Color(0xFFE2E8F0)),
+          const Divider(height: 1, color: _borderSoft),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE5EAF0),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  _buildFilterChip(
+                    label: "Na półce",
+                    count: activePackages.length,
+                    selected: !_showDelivered,
+                    onTap: () => setState(() => _showDelivered = false),
+                  ),
+                  _buildFilterChip(
+                    label: "Wydane",
+                    count: deliveredPackages.length,
+                    selected: _showDelivered,
+                    onTap: () => setState(() => _showDelivered = true),
+                  ),
+                ],
+              ),
+            ),
+          ),
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : RefreshIndicator(
-                    onRefresh: _fetchPackages,
-                    child: _packages.isEmpty
-                        ? ListView(
-                            children: const [
-                              SizedBox(height: 80),
-                              Center(
-                                child: Text(
-                                  "Brak paczek",
-                                  style: TextStyle(color: Colors.grey, fontSize: 15),
-                                ),
-                              ),
-                            ],
-                          )
-                        : ListView.separated(
-                            padding: const EdgeInsets.all(12),
-                            itemCount: _packages.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 8),
-                            itemBuilder: (_, i) {
-                              final p = _packages[i];
-                              final status = p["status"] ?? "IDLE";
-                              final isDelivered = status == "DELIVERED";
-                              final mac = p["mac_address"]?.toString();
-                              final int? battery = p["battery_level"] is num
-                                  ? (p["battery_level"] as num).toInt()
-                                  : null;
+              onRefresh: _fetchPackages,
+              child: visiblePackages.isEmpty
+                  ? ListView(
+                children: [
+                  const SizedBox(height: 64),
+                  Icon(
+                    _showDelivered
+                        ? Icons.check_circle_outline
+                        : Icons.inventory_2_outlined,
+                    size: 48,
+                    color: Colors.grey.shade400,
+                  ),
+                  const SizedBox(height: 10),
+                  Center(
+                    child: Text(
+                      _showDelivered
+                          ? "Brak wydanych paczek"
+                          : "Brak aktywnych paczek na półce",
+                      style: const TextStyle(color: _inkMuted, fontSize: 15),
+                    ),
+                  ),
+                ],
+              )
+                  : ListView.separated(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                itemCount: visiblePackages.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (_, i) {
+                  final p = visiblePackages[i];
+                  final status = p["status"] ?? "IDLE";
+                  final isDelivered = status == "DELIVERED";
+                  final mac = p["mac_address"]?.toString();
+                  final int? battery = p["battery_level"] is num
+                      ? (p["battery_level"] as num).toInt()
+                      : null;
+                  final batColor = _batteryColor(battery);
 
-                              return Material(
-                                color: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  side: const BorderSide(color: Color(0xFFE2E8F0)),
-                                ),
-                                child: ListTile(
-                                  contentPadding:
-                                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                                  title: Text(
+                  return Material(
+                    color: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: const BorderSide(color: _borderSoft),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: (!isDelivered && mac != null && mac.isNotEmpty)
+                          ? () => _locateAndOpen(p)
+                          : null,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
                                     "${p['package_code']}",
                                     style: TextStyle(
-                                      fontWeight: FontWeight.w600,
+                                      fontWeight: FontWeight.w700,
                                       fontSize: 14,
-                                      color: isDelivered ? Colors.grey : const Color(0xFF111827),
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                      color: isDelivered ? _inkMuted : _inkPrimary,
                                     ),
                                   ),
-                                  subtitle: Padding(
-                                    padding: const EdgeInsets.only(top: 4),
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: batColor.withValues(alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(
                                           _batteryIcon(battery),
-                                          size: 16,
-                                          color: _batteryColor(battery),
+                                          size: 15,
+                                          color: batColor,
                                         ),
                                         const SizedBox(width: 4),
                                         Text(
-                                          battery != null ? "$battery%" : "-",
+                                          battery != null ? "$battery%" : "—",
                                           style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w500,
-                                            color: _batteryColor(battery),
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: batColor,
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  trailing: isDelivered
-                                      ? const Icon(Icons.check_circle, color: Colors.grey)
-                                      : IconButton(
-                                          icon: const Icon(Icons.radar, color: Color(0xFFD97706)),
-                                          onPressed: () async {
-                                            if (mac != null && mac.isNotEmpty) {
-                                              await http.post(
-                                                  Uri.parse("$apiBaseUrl/api/locate/$mac"));
-                                              _openRadarSheet(p);
-                                            }
-                                          },
-                                        ),
-                                  onTap: (!isDelivered && mac != null && mac.isNotEmpty)
-                                      ? () async {
-                                          await http
-                                              .post(Uri.parse("$apiBaseUrl/api/locate/$mac"));
-                                          _openRadarSheet(p);
-                                        }
-                                      : null,
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            if (isDelivered)
+                              const Icon(Icons.check_circle, color: _inkMuted)
+                            else
+                              FilledButton.tonalIcon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor:
+                                  _clientPickupColor.withValues(alpha: 0.14),
+                                  foregroundColor: const Color(0xFFB45309),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
                                 ),
-                              );
-                            },
-                          ),
-                  ),
+                                icon: const Icon(Icons.radar, size: 18),
+                                label: const Text(
+                                  "Szukaj",
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                onPressed: () => _locateAndOpen(p),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
         ],
       ),
@@ -673,13 +999,14 @@ class _BleRadarSheetState extends State<BleRadarSheet> {
   static const int _minSamplesForTrigger = 5;
   static const Duration _uiRefreshInterval = Duration(milliseconds: 500);
 
-  double _threshold = -60.0;
+  double _threshold = defaultRssiTriggerThreshold;
   double? _filteredRssi;
   int _averagedCount = 0;
   bool _alarmActive = false;
   bool _markedFound = false;
   bool _bleBusy = false;
   bool _disposed = false;
+  bool _devMode = false;
   int? _batteryLevel;
   BluetoothDevice? _foundDevice;
   StreamSubscription<List<ScanResult>>? _scanSub;
@@ -750,7 +1077,7 @@ class _BleRadarSheetState extends State<BleRadarSheet> {
 
     final now = DateTime.now();
     _rssiBuffer.removeWhere(
-      (s) => now.difference(s.timestamp).inMilliseconds > _windowMs,
+          (s) => now.difference(s.timestamp).inMilliseconds > _windowMs,
     );
 
     if (_rssiBuffer.isEmpty) {
@@ -828,10 +1155,10 @@ class _BleRadarSheetState extends State<BleRadarSheet> {
   /// Wysyła komendę do lokalizatora (0x01 = ON, 0x00 = OFF), opcjonalnie czyta baterię
   /// i wznawia ciągłe skanowanie RSSI po rozłączeniu.
   Future<int?> _sendGattCommand(
-    BluetoothDevice device,
-    int commandByte, {
-    bool readBattery = false,
-  }) async {
+      BluetoothDevice device,
+      int commandByte, {
+        bool readBattery = false,
+      }) async {
     int? battery;
     try {
       await FlutterBluePlus.stopScan();
@@ -882,147 +1209,330 @@ class _BleRadarSheetState extends State<BleRadarSheet> {
     super.dispose();
   }
 
+  /// Zwraca poziom bliskości (0 = brak sygnału, 1 = czerwony, 2 = pomarańczowy,
+  /// 3 = żółty, 4 = zielony) oraz kolor wypełnienia i ikony.
+  ({int level, Color bg, Color fg, IconData icon}) _proximityVisual() {
+    if (_markedFound) {
+      return (
+      level: 4,
+      bg: const Color(0xFF16A34A),
+      fg: Colors.white,
+      icon: Icons.check_circle_rounded,
+      );
+    }
+    if (_alarmActive) {
+      return (
+      level: 4,
+      bg: const Color(0xFF16A34A),
+      fg: Colors.white,
+      icon: Icons.notifications_active_rounded,
+      );
+    }
+    if (_filteredRssi == null) {
+      return (
+      level: 0,
+      bg: const Color(0xFFE2E8F0),
+      fg: _inkMuted,
+      icon: Icons.radar_rounded,
+      );
+    }
+    if (_filteredRssi! >= _threshold) {
+      return (
+      level: 4,
+      bg: const Color(0xFF16A34A),
+      fg: Colors.white,
+      icon: Icons.notifications_active_rounded,
+      );
+    }
+    if (_filteredRssi! >= _threshold - 10) {
+      return (
+      level: 3,
+      bg: const Color(0xFFFACC15),
+      fg: const Color(0xFF422006),
+      icon: Icons.radar_rounded,
+      );
+    }
+    if (_filteredRssi! >= _threshold - 20) {
+      return (
+      level: 2,
+      bg: const Color(0xFFEA580C),
+      fg: Colors.white,
+      icon: Icons.radar_rounded,
+      );
+    }
+    return (
+    level: 1,
+    bg: const Color(0xFFDC2626),
+    fg: Colors.white,
+    icon: Icons.radar_rounded,
+    );
+  }
+
+  Widget _buildColorScaleBar(int activeLevel) {
+    const colors = [
+      Color(0xFFDC2626), // czerwony
+      Color(0xFFEA580C), // pomarańczowy
+      Color(0xFFFACC15), // żółty
+      Color(0xFF16A34A), // zielony
+    ];
+
+    return Row(
+      children: List.generate(colors.length, (index) {
+        final isActive = activeLevel >= index + 1;
+        return Expanded(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            height: 10,
+            margin: EdgeInsets.only(right: index < colors.length - 1 ? 6 : 0),
+            decoration: BoxDecoration(
+              color: isActive ? colors[index] : colors[index].withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(99),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isOutbound = widget.pkg["direction"] == "OUTBOUND";
-    final double signalProgress =
-        _filteredRssi == null ? 0.0 : ((_filteredRssi! + 100.0) / 60.0).clamp(0.0, 1.0);
+    final visual = _proximityVisual();
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 36,
-            height: 4,
-            margin: const EdgeInsets.only(bottom: 14),
-            decoration: BoxDecoration(
-              color: Colors.grey.shade300,
-              borderRadius: BorderRadius.circular(2),
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade300,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(99),
+                    onTap: () => setState(() => _devMode = !_devMode),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: _devMode ? _inkPrimary : _bgCanvas,
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: _devMode ? _inkPrimary : _borderSoft,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.developer_mode,
+                            size: 14,
+                            color: _devMode ? Colors.white : _inkMuted,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            "DEV",
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.5,
+                              color: _devMode ? Colors.white : _inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-          Text(
-            "${widget.pkg['package_code']}",
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            "Bateria: ${_batteryLevel != null ? '$_batteryLevel%' : '-'}",
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            _filteredRssi == null ? "Skanowanie BLE..." : "${_filteredRssi!.toStringAsFixed(1)} dBm",
-            style: TextStyle(
-              fontSize: 34,
-              fontWeight: FontWeight.bold,
-              color: _markedFound
-                  ? Colors.green.shade700
-                  : (_alarmActive ? Colors.amber.shade800 : const Color(0xFF1F2937)),
-            ),
-          ),
-          if (_averagedCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                "Średnia z $_averagedCount ramek (odświeżanie 0,5 s)",
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+            const SizedBox(height: 8),
+            Text(
+              "${widget.pkg['package_code']}",
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: _inkPrimary,
+                fontFeatures: [FontFeature.tabularFigures()],
               ),
             ),
-          const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: _filteredRssi == null ? null : signalProgress,
-              minHeight: 8,
-              backgroundColor: Colors.grey.shade200,
-              color: _markedFound
-                  ? Colors.green.shade700
-                  : (_alarmActive ? Colors.amber.shade700 : Colors.blueGrey),
-            ),
-          ),
-          if (_alarmActive)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text(
-                "Alarm aktywny (0x01)",
-                style: TextStyle(color: Colors.deepOrange, fontWeight: FontWeight.w600),
+            const SizedBox(height: 16),
+
+            // Główny wskaźnik dla pracownika — wyłącznie kolor bliskości
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeInOut,
+              width: double.infinity,
+              height: 150,
+              decoration: BoxDecoration(
+                color: visual.bg,
+                borderRadius: BorderRadius.circular(22),
               ),
-            ),
-          if (_markedFound)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text(
-                "Znaleziono — alarm wyłączony (FOUND)",
-                style: TextStyle(color: Colors.green, fontWeight: FontWeight.w600),
-              ),
-            ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              const Text("Próg:"),
-              Expanded(
-                child: Slider(
-                  min: -90,
-                  max: -30,
-                  divisions: 60,
-                  value: _threshold,
-                  label: "${_threshold.round()} dBm",
-                  onChanged: (v) => setState(() => _threshold = v),
+              child: Center(
+                child: Icon(
+                  visual.icon,
+                  size: 64,
+                  color: visual.fg,
                 ),
               ),
-              Text("${_threshold.round()} dBm"),
+            ),
+            const SizedBox(height: 12),
+            _buildColorScaleBar(visual.level),
+
+            // Panel widoczny wyłącznie po kliknięciu "DEV"
+            if (_devMode) ...[
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _bgCanvas,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _borderSoft),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          "TRYB DEWELOPERSKI",
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.7,
+                            color: _inkMuted,
+                          ),
+                        ),
+                        if (_threshold != defaultRssiTriggerThreshold)
+                          GestureDetector(
+                            onTap: () =>
+                                setState(() => _threshold = defaultRssiTriggerThreshold),
+                            child: Text(
+                              "Reset (${defaultRssiTriggerThreshold.round()} dBm)",
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _clientPickupColor,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      "RSSI: ${_filteredRssi == null ? 'brak' : '${_filteredRssi!.toStringAsFixed(1)} dBm'}  •  ramki: $_averagedCount",
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _inkPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      "MAC: $_targetMac  •  Bateria: ${_batteryLevel != null ? '$_batteryLevel%' : '—'}",
+                      style: const TextStyle(fontSize: 12, color: _inkMuted),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      "Alarm (0x01): ${_alarmActive ? 'AKTYWNY' : 'wyłączony'}  •  FOUND: ${_markedFound ? 'TAK' : 'NIE'}",
+                      style: const TextStyle(fontSize: 12, color: _inkMuted),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Text(
+                          "Próg:",
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            min: -90,
+                            max: -30,
+                            divisions: 60,
+                            value: _threshold,
+                            label: "${_threshold.round()} dBm",
+                            onChanged: (v) => setState(() => _threshold = v),
+                          ),
+                        ),
+                        Text(
+                          "${_threshold.round()} dBm",
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ],
-          ),
-          const SizedBox(height: 10),
-          if (!_markedFound)
+
+            const SizedBox(height: 18),
+            if (!_markedFound)
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor:
+                    _alarmActive ? const Color(0xFFEA580C) : _courierPickupColor,
+                    padding: const EdgeInsets.symmetric(vertical: 15),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  icon: _bleBusy
+                      ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                      : const Icon(Icons.notifications_off_outlined),
+                  label: Text(
+                    _alarmActive
+                        ? "Wyłącz lokalizator i oznacz jako ZNALEZIONO"
+                        : "Oznacz jako ZNALEZIONO",
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: _bleBusy ? null : _stopAlarmAndMarkFound,
+                ),
+              ),
+            const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: _alarmActive ? Colors.orange.shade800 : Colors.blueGrey,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  backgroundColor: const Color(0xFF15803D),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-                icon: _bleBusy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.notifications_off_outlined),
+                icon: const Icon(Icons.check_circle_outline),
                 label: Text(
-                  _alarmActive
-                      ? "Wyłącz lokalizator i oznacz jako ZNALEZIONO"
-                      : "Oznacz jako ZNALEZIONO",
+                  isOutbound ? "Potwierdź wydanie KURIEROWI" : "Potwierdź wydanie KLIENTOWI",
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                 ),
-                onPressed: _bleBusy ? null : _stopAlarmAndMarkFound,
+                onPressed: () async {
+                  if (_alarmActive && _foundDevice != null) {
+                    await _sendGattCommand(_foundDevice!, 0x00);
+                  }
+                  await widget.onDeliver();
+                  if (context.mounted) Navigator.pop(context);
+                },
               ),
             ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: Colors.green.shade700,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              icon: const Icon(Icons.check_circle_outline),
-              label: Text(
-                isOutbound ? "Potwierdź wydanie KURIEROWI" : "Potwierdź wydanie KLIENTOWI",
-              ),
-              onPressed: () async {
-                if (_alarmActive && _foundDevice != null) {
-                  await _sendGattCommand(_foundDevice!, 0x00);
-                }
-                await widget.onDeliver();
-                if (context.mounted) Navigator.pop(context);
-              },
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
